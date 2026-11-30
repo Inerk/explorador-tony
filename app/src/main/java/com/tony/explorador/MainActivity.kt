@@ -571,7 +571,7 @@ fun AppRoot() {
         androidx.compose.animation.AnimatedVisibility(HomeUi.open,
             enter = androidx.compose.animation.slideInVertically { it } + androidx.compose.animation.fadeIn(),
             exit = androidx.compose.animation.slideOutVertically { it } + androidx.compose.animation.fadeOut()) {
-            HomeControlScreen { HomeUi.open = false }
+            HomeControlScreen(onClose = { HomeUi.open = false })
         }
         androidx.compose.animation.AnimatedVisibility(StoreUi.open && !IS_MUSIC_APP,
             enter = androidx.compose.animation.slideInVertically { it } + androidx.compose.animation.fadeIn(),
