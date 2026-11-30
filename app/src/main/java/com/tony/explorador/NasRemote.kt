@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -525,6 +526,7 @@ fun NasRemoteScreen(onClose: () -> Unit) {
                 if (h != null) when (tab) {
                     0 -> NowPlayingTab(st, ::call, ::playRadio)
                     4 -> { LaunchedEffect(Unit) { RadioColors.remote() }; RadioTab(st.radio?.url, st.state == "play") { r -> playRadio(r); tab = 0 } }
+                    5 -> HomeControlScreen(onClose = { tab = 0 }, embedded = true)
                     1 -> LibraryTab(h, nav, ::playUris, ::playExpr, ::enqueue, st.state == "play" || st.state == "pause")
                     2 -> SpeakersTab(st, ::call)
                     3 -> AlarmsTab(h)
@@ -571,6 +573,7 @@ fun NasRemoteScreen(onClose: () -> Unit) {
                 TabBtn(Icons.Filled.Album, "Biblioteca", tab == 1) { tab = 1 }
                 TabBtn(Icons.Filled.Radio, "Radio", tab == 4) { tab = 4 }
                 TabBtn(Icons.Filled.Speaker, "Bocinas·${st.outputs.count { it.selected }}", tab == 2) { tab = 2 }
+                TabBtn(Icons.Filled.Home, "Casa", tab == 5) { tab = 5 }
                 TabBtn(Icons.Filled.Alarm, "Alarmas", tab == 3) { tab = 3 }
             }
         }
@@ -587,10 +590,10 @@ private fun SpotifyBadge(modifier: Modifier = Modifier) {
 @Composable
 private fun TabBtn(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
     Column(Modifier.clip(RoundedCornerShape(20.dp)).background(if (on) Color.White.copy(alpha = 0.14f) else Color.Transparent)
-        .clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp),
+        .clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(icon, null, tint = if (on) RC.accent else RC.sub, modifier = Modifier.size(24.dp))
-        Text(label, color = if (on) RC.accent else RC.sub, fontSize = 11.sp, maxLines = 1, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal)
+        Text(label, color = if (on) RC.accent else RC.sub, fontSize = 10.sp, maxLines = 1, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal)
     }
 }
 

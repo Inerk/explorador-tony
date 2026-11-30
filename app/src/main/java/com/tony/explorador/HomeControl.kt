@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AcUnit
+import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Home
@@ -117,7 +118,7 @@ private val SECTION = mapOf("scene" to "Escenas", "light" to "Luces", "climate" 
     "vacuum" to "Aspiradora", "switch" to "Enchufes", "fan" to "Ventiladores")
 
 @Composable
-fun HomeControlScreen(onClose: () -> Unit) {
+fun HomeControlScreen(onClose: () -> Unit, embedded: Boolean = false) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var settings by remember { mutableStateOf(HomeAssistant.token(ctx).isBlank()) }
@@ -125,7 +126,7 @@ fun HomeControlScreen(onClose: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var tick by remember { mutableStateOf(0) }
     val ents = remember { mutableStateListOf<Ent>() }
-    BackHandler { onClose() }
+    BackHandler(enabled = !embedded) { onClose() }
 
     LaunchedEffect(tick, settings) {
         if (settings) return@LaunchedEffect
@@ -152,12 +153,13 @@ fun HomeControlScreen(onClose: () -> Unit) {
         scope.launch(Dispatchers.IO) { runCatching { HomeAssistant.service(ctx, domain, s, data) }.onFailure { error = it.message }; delay(400); tick++ }
     }
 
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(HC.bg2, HC.bg1)))) {
-        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.ArrowBack, "Cerrar", tint = HC.text, modifier = Modifier.size(44.dp).clip(CircleShape).clickable { onClose() }.padding(10.dp))
+    Box(Modifier.fillMaxSize().then(if (embedded) Modifier else Modifier.background(Brush.verticalGradient(listOf(HC.bg2, HC.bg1))))) {
+        Column(Modifier.fillMaxSize().then(if (embedded) Modifier else
+            Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)))) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = if (embedded) 18.dp else 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (!embedded) Icon(Icons.Filled.ArrowBack, "Cerrar", tint = HC.text, modifier = Modifier.size(44.dp).clip(CircleShape).clickable { onClose() }.padding(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Casa", color = HC.text, fontWeight = FontWeight.Bold, fontSize = 24.sp)
+                    Text("Casa", color = HC.text, fontWeight = if (embedded) FontWeight.Black else FontWeight.Bold, fontSize = if (embedded) 30.sp else 24.sp)
                     Text("Home Assistant · ${HomeAssistant.url(ctx).removePrefix("http://")}", color = HC.sub, fontSize = 12.sp)
                 }
                 if (loading && !settings) CircularProgressIndicator(color = HC.accent, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
@@ -167,14 +169,33 @@ fun HomeControlScreen(onClose: () -> Unit) {
                 Text("⚠ $it", color = Color(0xFFFFB4C8), fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp)).background(Color(0x33FF4F7A)).clickable { settings = true }.padding(10.dp))
             }
-            if (!settings && !loading && ents.isEmpty() && error == null)
+            if (HomeAssistant.token(ctx).isBlank() && !settings)
+                Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Para prender focos, aires, ventiladores y teles desde aquí, conecta la app con Home Assistant de tu NAS.",
+                        color = HC.sub, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    Text("Conectar Home Assistant", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 14.dp)
+                        .clip(CircleShape).background(Brush.linearGradient(listOf(HC.accent, Color(0xFFFF7AC6)))).clickable { settings = true }
+                        .padding(horizontal = 22.dp, vertical = 12.dp))
+                }
+            else if (!settings && !loading && ents.isEmpty() && error == null)
                 Text("No hay aparatos todavía. Agrégalos en Home Assistant (Ajustes → Dispositivos y servicios) y aparecerán aquí.",
                     color = HC.sub, modifier = Modifier.padding(20.dp))
             LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
                 SHOWN.forEach { d ->
                     val group = ents.filter { it.domain == d }
                     if (group.isEmpty()) return@forEach
-                    item(key = "h_$d") { Text(SECTION[d] ?: d, color = HC.accent, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp)) }
+                    item(key = "h_$d") {
+                        Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(SECTION[d] ?: d, color = HC.accent, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            // apagar todas las luces (o ventiladores) de un toque
+                            val onCount = group.count { it.state == "on" }
+                            if ((d == "light" || d == "fan" || d == "switch") && onCount > 0)
+                                Text("Apagar ${if (onCount == 1) "1 prendido" else "$onCount prendidos"}", color = HC.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clip(CircleShape).background(Color(0x22FFFFFF)).clickable {
+                                        svc(d, "turn_off", JSONObject().put("entity_id", org.json.JSONArray(group.filter { it.state == "on" }.map { it.id })))
+                                    }.padding(horizontal = 12.dp, vertical = 6.dp))
+                        }
+                    }
                     if (d == "scene") item(key = "scenes") {
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             group.forEach { e ->
@@ -193,7 +214,8 @@ fun HomeControlScreen(onClose: () -> Unit) {
         }
     }
 
-    if (settings) HomeSettingsDialog(onDone = { settings = false; loading = true; tick++ }, onDismiss = { if (HomeAssistant.token(ctx).isNotBlank()) settings = false else onClose() })
+    if (settings) HomeSettingsDialog(onDone = { settings = false; loading = true; tick++ },
+        onDismiss = { if (HomeAssistant.token(ctx).isNotBlank() || embedded) settings = false else onClose() })
 }
 
 @Composable
@@ -202,9 +224,9 @@ private fun EntityCard(e: Ent, svc: (String, String, JSONObject) -> Unit) {
         (e.domain == "climate" && e.state != "off") || (e.domain == "media_player" && e.state !in setOf("off", "standby", "unavailable"))
     val icon: ImageVector = when (e.domain) {
         "light" -> Icons.Filled.Lightbulb; "climate" -> Icons.Filled.AcUnit; "media_player" -> Icons.Filled.Tv
-        "vacuum" -> Icons.Filled.CleaningServices; else -> Icons.Filled.PowerSettingsNew
+        "vacuum" -> Icons.Filled.CleaningServices; "fan" -> Icons.Filled.Air; else -> Icons.Filled.PowerSettingsNew
     }
-    val tint = if (!on) HC.sub else when (e.domain) { "light" -> HC.warm; "climate" -> HC.cold; else -> HC.accent }
+    val tint = if (!on) HC.sub else when (e.domain) { "light" -> HC.warm; "climate", "fan" -> HC.cold; else -> HC.accent }
     val id = JSONObject().put("entity_id", e.id)
     Column(Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(18.dp))
         .background(if (on) Color(0x332E2370) else HC.card).padding(14.dp)) {
@@ -258,6 +280,13 @@ private fun EntityCard(e: Ent, svc: (String, String, JSONObject) -> Unit) {
                 Pill(icon = Icons.Filled.VolumeOff) { svc("media_player", "volume_mute", JSONObject().put("entity_id", e.id).put("is_volume_muted", !e.attrs.optBoolean("is_volume_muted"))) }
                 Pill(icon = Icons.Filled.VolumeUp) { svc("media_player", "volume_up", id) }
             }
+            // ventilador: velocidad
+            "fan" -> if (on && e.attrs.has("percentage")) {
+                var v by remember(e.id) { mutableStateOf<Float?>(null) }
+                Slider(v ?: (e.attrs.optInt("percentage") / 100f), { v = it },
+                    onValueChangeFinished = { v?.let { svc("fan", "set_percentage", JSONObject().put("entity_id", e.id).put("percentage", (it * 100).toInt().coerceAtLeast(1))) }; v = null },
+                    colors = SliderDefaults.colors(thumbColor = HC.cold, activeTrackColor = HC.cold, inactiveTrackColor = Color(0x33FFFFFF)))
+            }
             "vacuum" -> Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill("Limpiar") { svc("vacuum", "start", id) }
                 Pill("Pausa") { svc("vacuum", "pause", id) }
@@ -283,6 +312,7 @@ private fun stateText(e: Ent): String = when (e.domain) {
     "climate" -> if (e.state == "off") "Apagado" else modeName(e.state) + (e.attrs.optDouble("current_temperature", Double.NaN).takeIf { !it.isNaN() }?.let { " · cuarto ${it.toInt()}°" } ?: "")
     "media_player" -> when (e.state) { "off", "standby" -> "Apagada"; "playing" -> "Reproduciendo" + (e.attrs.optString("media_title").takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""); "paused" -> "En pausa"; else -> "Prendida" }
     "vacuum" -> when (e.state) { "cleaning" -> "Limpiando"; "docked" -> "En su base"; "returning" -> "Regresando"; "paused" -> "En pausa"; "idle" -> "Esperando"; else -> e.state }
+    "fan" -> if (e.state == "on") "Prendido" + (e.attrs.optInt("percentage", -1).takeIf { it >= 0 }?.let { " · velocidad $it%" } ?: "") else "Apagado"
     else -> if (e.state == "on") "Prendido" else "Apagado"
 }
 
