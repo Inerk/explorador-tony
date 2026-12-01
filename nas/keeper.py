@@ -213,7 +213,8 @@ class H(BaseHTTPRequestHandler):
             with lock:
                 for k in ("nicks", "profiles", "alarms", "radios"):
                     if k in d: config[k] = d[k]
-                if "tz" in d: config["tz"] = int(d["tz"])
+                # un teléfono o emulador en hora UTC (0) no debe mover la hora de las alarmas de la casa
+                if "tz" in d and int(d["tz"]) != 0: config["tz"] = int(d["tz"])
                 config["rev"] = int(config.get("rev", 0)) + 1
                 save_config()
                 rev = config["rev"]
