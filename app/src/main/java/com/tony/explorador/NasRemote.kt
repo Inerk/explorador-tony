@@ -898,7 +898,9 @@ private fun LibraryTab(host: String, nav: LibNav, play: (String, Int, Boolean) -
                     page == "songs" -> tr = tracksExpr("$MUSIC order by title", 20000)
                     page == "lists" -> {
                         val ls = JSONObject(api(host, "GET", "/api/library/playlists")).items()
-                        pl = (0 until ls.length()).map { ls.getJSONObject(it) }.filter { it.optString("type") != "folder" }
+                        // las estaciones de radio ya están en la pestaña Radio: no se repiten aquí
+                        pl = (0 until ls.length()).map { ls.getJSONObject(it) }
+                            .filter { it.optString("type") != "folder" && !it.optString("path").contains("/Radio/") }
                             .map { RPlaylist(it.optString("id"), it.optString("name"), it.optInt("item_count")) }
                     }
                     page == "recent" -> tr = tracksExpr("$MUSIC order by time_modified desc", 200)
