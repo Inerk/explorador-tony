@@ -15,6 +15,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +66,9 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.RemoveCircleOutline
+import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
@@ -169,6 +175,14 @@ internal object Keeper {
     fun timer(host: String): JSONObject? = runCatching { JSONObject(req(host, "GET", "/timer")) }.getOrNull()
     fun setTimer(host: String, body: JSONObject): JSONObject? = runCatching { JSONObject(req(host, "POST", "/timer", body.toString())) }.getOrNull()
     fun cancelTimer(host: String) = runCatching { req(host, "DELETE", "/timer") }.isSuccess
+    /** Listas de reproducción: el NAS escribe directo en el archivo .m3u. */
+    fun playlistAdd(host: String, list: String, tracks: List<String>): Int =
+        JSONObject(req(host, "POST", "/playlist/add", JSONObject().put("playlist", list).put("tracks", JSONArray(tracks)).toString())).optInt("added")
+    fun playlistRemove(host: String, list: String, track: String) {
+        req(host, "POST", "/playlist/remove", JSONObject().put("playlist", list).put("track", track).toString())
+    }
+    fun playlistNew(host: String, name: String, tracks: List<String>): Int =
+        JSONObject(req(host, "POST", "/playlist/new", JSONObject().put("name", name).put("tracks", JSONArray(tracks)).toString())).optInt("added")
     fun info(host: String): JSONObject? = runCatching {
         (java.net.URL("http://$host:$PORT/").openConnection() as java.net.HttpURLConnection).run {
             connectTimeout = 2000; readTimeout = 2000; JSONObject(inputStream.bufferedReader().readText()).also { disconnect() }
@@ -182,8 +196,8 @@ private fun norm(t: String) = java.text.Normalizer.normalize(t, java.text.Normal
 
 private data class RAlbum(val id: String, val name: String, val artist: String, val art: String?, val tracks: Int, val year: Int = 0)
 private data class RArtist(val id: String, val name: String, val albums: Int)
-private data class RPlaylist(val id: String, val name: String, val count: Int)
-private data class RTrack(val uri: String, val title: String, val artist: String, val album: String, val lengthMs: Long, val art: String?, val id: String = "", val rating: Int = 0)
+private data class RPlaylist(val id: String, val name: String, val count: Int, val path: String = "")
+private data class RTrack(val uri: String, val title: String, val artist: String, val album: String, val lengthMs: Long, val art: String?, val id: String = "", val rating: Int = 0, val path: String = "")
 private data class ROutput(val id: String, val name: String, val type: String, val selected: Boolean, val volume: Int, val needsPin: Boolean = false)
 
 /** Lo que dice el NAS de lo que está sonando. */
@@ -338,7 +352,7 @@ private fun albumsOf(a: JSONArray, host: String) = (0 until a.length()).map { a.
     RAlbum(it.optString("id"), it.optString("name"), it.optString("artist"), artUrl(host, it.optString("artwork_url")), it.optInt("track_count"), it.optInt("year"))
 }
 private fun tracksOf(a: JSONArray, host: String) = (0 until a.length()).map { a.getJSONObject(it) }.map {
-    RTrack(it.optString("uri"), it.optString("title"), it.optString("artist"), it.optString("album"), it.optLong("length_ms"), artUrl(host, it.optString("artwork_url")), it.optString("id"), it.optInt("rating"))
+    RTrack(it.optString("uri"), it.optString("title"), it.optString("artist"), it.optString("album"), it.optLong("length_ms"), artUrl(host, it.optString("artwork_url")), it.optString("id"), it.optInt("rating"), it.optString("path"))
 }
 
 @Composable
@@ -850,6 +864,12 @@ private const val MUSIC = "media_kind is music"
 private fun LibraryTab(host: String, nav: LibNav, play: (String, Int, Boolean) -> Unit, playExpr: (String, Int, Boolean) -> Unit,
                        enqueue: (String, Boolean) -> Unit, playing: Boolean) {
     var queueFor by remember { mutableStateOf<RTrack?>(null) }
+    var menuFor by remember { mutableStateOf<RTrack?>(null) }          // menú al dejar presionada una canción
+    var addToList by remember { mutableStateOf<List<RTrack>?>(null) }   // elegir a qué lista agregar
+    var pickSongs by remember { mutableStateOf(false) }                 // «Agregar canciones» dentro de una lista
+    val ctx = LocalContext.current
+    val libScope = rememberCoroutineScope()
+    fun toast(t: String) = android.widget.Toast.makeText(ctx, t, android.widget.Toast.LENGTH_SHORT).show()
     var page by nav::page          // null = menú principal
     var query by nav::query
     var openAlbum by nav::openAlbum
@@ -901,7 +921,7 @@ private fun LibraryTab(host: String, nav: LibNav, play: (String, Int, Boolean) -
                         // las estaciones de radio ya están en la pestaña Radio: no se repiten aquí
                         pl = (0 until ls.length()).map { ls.getJSONObject(it) }
                             .filter { it.optString("type") != "folder" && !it.optString("path").contains("/Radio/") }
-                            .map { RPlaylist(it.optString("id"), it.optString("name"), it.optInt("item_count")) }
+                            .map { RPlaylist(it.optString("id"), it.optString("name"), it.optInt("item_count"), it.optString("path")) }
                     }
                     page == "recent" -> tr = tracksExpr("$MUSIC order by time_modified desc", 200)
                     page == "top" -> tr = tracksExpr("$MUSIC and play_count > 0 order by play_count desc", 100)
@@ -965,6 +985,8 @@ private fun LibraryTab(host: String, nav: LibNav, play: (String, Int, Boolean) -
                 val expr = when { uri != null -> null; page == "songs" -> "$MUSIC order by title"; page == "favs" -> "$MUSIC and rating >= 80 order by title"
                     page == "top" -> "$MUSIC and play_count > 0 order by play_count desc"; page == "recent" -> "$MUSIC order by time_modified desc"
                     openYear != null -> "$MUSIC and year = $openYear order by album"; else -> null }
+                if (openPlaylist != null) Icon(Icons.Filled.PlaylistAdd, "Agregar canciones", tint = Color.White, modifier = Modifier.padding(end = 6.dp).size(38.dp)
+                    .clip(CircleShape).background(Color(0x33FFFFFF)).clickable { pickSongs = true }.padding(8.dp))
                 if (uri != null || expr != null) {
                     Icon(Icons.Filled.Shuffle, "Aleatorio", tint = Color.White, modifier = Modifier.padding(end = 6.dp).size(38.dp).clip(CircleShape)
                         .background(Color(0x33FFFFFF)).clickable { if (uri != null) play(uri, 0, true) else playExpr(expr!!, 0, true) }.padding(9.dp))
@@ -1107,7 +1129,7 @@ private fun LibraryTab(host: String, nav: LibNav, play: (String, Int, Boolean) -
                 if (query.isNotBlank()) item { Section("Canciones") }
                 itemsIndexed(fTracks, key = { i, t -> "tr$i" + t.uri }) { i, t ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                        .clickable {
+                        .combinedClickable(onLongClick = { menuFor = t }) {
                             val a = openAlbum; val pl = openPlaylist
                             when {
                                 f.isNotEmpty() -> play(fTracks.joinToString(",") { it.uri }, i, false)
@@ -1139,12 +1161,172 @@ private fun LibraryTab(host: String, nav: LibNav, play: (String, Int, Boolean) -
         if (page == "artists") Alpha(fArtists.map { it.name }, false) else Alpha(fTracks.map { it.title }, false)
         }
     }
+    // menú de una canción (dejar presionada)
+    menuFor?.let { t ->
+        val pl = openPlaylist
+        androidx.compose.material3.AlertDialog(onDismissRequest = { menuFor = null },
+            title = { Column { Text(t.title, maxLines = 2, overflow = TextOverflow.Ellipsis); Text(t.artist, fontSize = 13.sp, color = Color.Gray, maxLines = 1) } },
+            text = {
+                Column {
+                    @Composable fun Opt(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) =
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 12.dp, horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically) { Icon(icon, null); Spacer(Modifier.width(14.dp)); Text(label, fontSize = 16.sp) }
+                    Opt(Icons.Filled.PlaylistAdd, "Agregar a lista de reproducción") { menuFor = null; addToList = listOf(t) }
+                    if (playing) Opt(Icons.Filled.QueueMusic, "Agregar a la cola") { menuFor = null; queueFor = t }
+                    if (pl != null && pl.path.isNotBlank()) Opt(Icons.Filled.RemoveCircleOutline, "Quitar de «${pl.name}»") {
+                        menuFor = null
+                        libScope.launch {
+                            val ok = withContext(Dispatchers.IO) { runCatching { Keeper.playlistRemove(host, pl.path, t.path) }.isSuccess }
+                            toast(if (ok) "Quitada de ${pl.name}" else "No se pudo quitar (¿el NAS está actualizado?)")
+                            delay(1500); reloadTick++
+                        }
+                    }
+                }
+            },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { menuFor = null }) { Text("Cerrar") } })
+    }
+    // elegir lista (o crear una nueva)
+    addToList?.let { sel ->
+        AddToPlaylistDialog(host, sel, onDismiss = { addToList = null }) { msgOut -> addToList = null; toast(msgOut); libScope.launch { delay(1500); reloadTick++ } }
+    }
+    // buscar canciones para agregarlas a la lista abierta
+    if (pickSongs) openPlaylist?.let { pl ->
+        SongPickerDialog(host, pl, onDismiss = { pickSongs = false }) { n ->
+            pickSongs = false; toast(if (n == 1) "1 canción agregada" else "$n canciones agregadas"); libScope.launch { delay(1500); reloadTick++ }
+        }
+    }
     queueFor?.let { t ->
         androidx.compose.material3.AlertDialog(onDismissRequest = { queueFor = null },
             title = { Text(t.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             text = { Text("¿Cuándo quieres que suene? Lo demás sigue normal después.") },
             confirmButton = { androidx.compose.material3.TextButton(onClick = { enqueue(t.uri, true); queueFor = null }) { Text("Después de la actual") } },
             dismissButton = { androidx.compose.material3.TextButton(onClick = { enqueue(t.uri, false); queueFor = null }) { Text("Al final de la cola") } })
+    }
+}
+
+/** Elegir a qué lista agregar una o varias canciones, o crear una lista nueva. */
+@Composable
+private fun AddToPlaylistDialog(host: String, tracks: List<RTrack>, onDismiss: () -> Unit, onDone: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var lists by remember { mutableStateOf<List<RPlaylist>?>(null) }
+    var newName by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        lists = withContext(Dispatchers.IO) {
+            runCatching {
+                val ls = JSONObject(api(host, "GET", "/api/library/playlists")).items()
+                (0 until ls.length()).map { ls.getJSONObject(it) }
+                    .filter { it.optString("type") == "plain" && !it.optString("path").contains("/Radio/") && it.optString("path").startsWith("/srv/media/") }
+                    .map { RPlaylist(it.optString("id"), it.optString("name").removeSuffix(".m3u8").removeSuffix(".m3u"), it.optInt("item_count"), it.optString("path")) }
+                    .sortedBy { norm(it.name) }
+            }.getOrDefault(emptyList())
+        }
+    }
+    val paths = tracks.map { it.path }.filter { it.isNotBlank() }
+    fun run(block: () -> Int, label: String) {
+        busy = true; err = null
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching(block) }
+            busy = false
+            r.onSuccess { n -> onDone(if (n == 0) "Ya estaba en «$label»" else "Agregada a «$label»") }
+                .onFailure { err = "No se pudo: ${it.message}. Actualiza el NAS (reinicia «nebula-keeper»)." }
+        }
+    }
+    androidx.compose.material3.AlertDialog(onDismissRequest = onDismiss,
+        title = { Text("Agregar a lista") },
+        text = {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.OutlinedTextField(newName, { newName = it }, singleLine = true, placeholder = { Text("Nueva lista…") }, modifier = Modifier.weight(1f))
+                    androidx.compose.material3.TextButton(enabled = newName.isNotBlank() && !busy,
+                        onClick = { val n = newName.trim(); run({ Keeper.playlistNew(host, n, paths) }, n) }) { Text("Crear") }
+                }
+                err?.let { Text(it, color = Color(0xFFE05570), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
+                if (busy || lists == null) Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(strokeWidth = 2.dp) }
+                else LazyColumn(Modifier.heightIn(max = 340.dp).padding(top = 8.dp)) {
+                    items(lists!!, key = { it.id }) { l ->
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { run({ Keeper.playlistAdd(host, l.path, paths) }, l.name) }
+                            .padding(vertical = 10.dp, horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.QueueMusic, null); Spacer(Modifier.width(12.dp))
+                            Column { Text(l.name, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("${l.count} canciones", fontSize = 12.sp, color = Color.Gray) }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancelar") } })
+}
+
+/** Buscar canciones en el NAS y marcarlas para agregarlas a una lista. */
+@Composable
+private fun SongPickerDialog(host: String, pl: RPlaylist, onDismiss: () -> Unit, onDone: (Int) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var q by remember { mutableStateOf("") }
+    var res by remember { mutableStateOf<List<RTrack>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+    val picked = remember { mutableStateListOf<RTrack>() }
+    LaunchedEffect(q) {
+        if (q.isBlank()) { res = emptyList(); return@LaunchedEffect }
+        delay(350); loading = true
+        res = withContext(Dispatchers.IO) {
+            runCatching { tracksOf(JSONObject(api(host, "GET", "/api/search?type=tracks&query=${enc(q)}&limit=80")).optJSONObject("tracks")?.items() ?: JSONArray(), host) }.getOrDefault(emptyList())
+        }
+        loading = false
+    }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(RC.bg2, RC.bg1))).statusBarsPadding().navigationBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Close, "Cerrar", tint = RC.text, modifier = Modifier.size(42.dp).clip(CircleShape).clickable(onClick = onDismiss).padding(9.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Agregar canciones", color = RC.text, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                    Text("a «${pl.name}»", color = RC.sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(if (picked.isEmpty()) "Listo" else "Agregar ${picked.size}", color = Color.White, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(CircleShape).background(Brush.linearGradient(listOf(RC.accent, RC.accent2)))
+                        .clickable(enabled = !busy) {
+                            if (picked.isEmpty()) { onDismiss(); return@clickable }
+                            busy = true; err = null
+                            scope.launch {
+                                val r = withContext(Dispatchers.IO) { runCatching { Keeper.playlistAdd(host, pl.path, picked.map { it.path }) } }
+                                busy = false
+                                r.onSuccess { onDone(it) }.onFailure { err = "No se pudo: ${it.message}. Actualiza el NAS (reinicia «nebula-keeper»)." }
+                            }
+                        }.padding(horizontal = 16.dp, vertical = 9.dp))
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).glass(RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Search, null, tint = RC.sub, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
+                Box(Modifier.weight(1f)) {
+                    if (q.isEmpty()) Text("Busca una canción o artista", color = RC.sub, fontSize = 15.sp)
+                    BasicTextField(q, { q = it }, singleLine = true, textStyle = TextStyle(color = RC.text, fontSize = 15.sp), cursorBrush = SolidColor(RC.accent), modifier = Modifier.fillMaxWidth())
+                }
+                if (q.isNotEmpty()) Icon(Icons.Filled.Close, "Borrar", tint = RC.sub, modifier = Modifier.size(20.dp).clickable { q = "" })
+            }
+            err?.let { Text(it, color = Color(0xFFFFB4C8), fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
+            if (loading || busy) Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = RC.accent, strokeWidth = 2.dp) }
+            if (q.isBlank() && picked.isEmpty()) Text("Escribe arriba para buscar en tu música y toca las canciones que quieras agregar.",
+                color = RC.sub, fontSize = 14.sp, modifier = Modifier.padding(20.dp))
+            LazyColumn(Modifier.fillMaxSize().padding(horizontal = 10.dp)) {
+                // las ya elegidas arriba, para verlas aunque cambies la búsqueda
+                val shown = (picked + res.filter { r -> picked.none { it.uri == r.uri } })
+                items(shown, key = { "p" + it.uri }) { t ->
+                    val on = picked.any { it.uri == t.uri }
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { if (on) picked.removeAll { it.uri == t.uri } else picked.add(t) }
+                        .padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Cover(t.art, 44); Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(t.title, color = RC.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(t.artist, color = RC.sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Icon(if (on) Icons.Filled.CheckCircle else Icons.Filled.AddCircleOutline, if (on) "Elegida" else "Elegir",
+                            tint = if (on) RC.accent else RC.sub, modifier = Modifier.size(28.dp))
+                    }
+                }
+            }
+        }
     }
 }
 

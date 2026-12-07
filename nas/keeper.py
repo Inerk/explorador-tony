@@ -85,6 +85,74 @@ def keeper_tick(state):
     if st == "play": state["resume_until"] = 0; state["timer_stop"] = False
     state["last_state"], state["last_sel"] = st, sel
 
+# ───────── listas de reproducción (.m3u) ─────────
+# OwnTone ve la música en /srv/media (solo lectura); aquí la misma carpeta está en /musica con permiso de escribir.
+MUSIC = "/musica"
+NEW_LISTS = "/srv/media/Music/Listas"
+
+def host_path(p):
+    p = os.path.normpath(p or "")
+    if not p.startswith("/srv/media/"): raise ValueError("ruta fuera de la música")
+    return MUSIC + p[len("/srv/media"):]
+
+def _owner_like(fp):
+    try:
+        st = os.stat(os.path.dirname(fp)); os.chown(fp, st.st_uid, st.st_gid)
+    except Exception: pass
+
+def playlist_op(op, d):
+    if op == "new":
+        name = "".join(ch for ch in str(d.get("name", "")).strip() if ch not in '/\\:*?"<>|').strip()[:80]
+        if not name: raise ValueError("falta el nombre")
+        srv = f"{NEW_LISTS}/{name}.m3u"; fp = host_path(srv)
+        os.makedirs(os.path.dirname(fp), exist_ok=True)
+        if os.path.exists(fp): raise ValueError("ya existe una lista con ese nombre")
+        with open(fp, "w", encoding="utf-8") as f: f.write("#EXTM3U\n")
+        _owner_like(fp)
+        added = playlist_op("add", {"playlist": srv, "tracks": d.get("tracks", [])})["added"] if d.get("tracks") else 0
+        log(f"lista nueva «{name}»")
+        return {"ok": True, "playlist": srv, "added": added}
+    srv_list = os.path.normpath(str(d.get("playlist", "")))
+    fp = host_path(srv_list)
+    if not os.path.isfile(fp): raise ValueError("no encontré la lista")
+    base = os.path.dirname(srv_list)
+    with open(fp, encoding="utf-8", errors="replace") as f: raw = f.read()
+    lines = raw.splitlines()
+    def same(line, track):
+        line = line.strip()
+        if not line or line.startswith("#"): return False
+        full = line if line.startswith("/") else os.path.normpath(os.path.join(base, line.replace("\\", "/")))
+        return full == track
+    if op == "add":
+        tracks = [os.path.normpath(t) for t in d.get("tracks", []) if str(t).startswith("/srv/media/")]
+        new = []
+        for t in tracks:
+            if any(same(l, t) for l in lines) or t in new: continue
+            new.append(t)
+        if new:
+            with open(fp, "a", encoding="utf-8") as f:
+                if raw and not raw.endswith("\n"): f.write("\n")
+                for t in new: f.write(os.path.relpath(t, base) + "\n")
+        try: api("PUT", "/api/update")
+        except Exception: pass
+        log(f"{len(new)} canción(es) agregadas a {os.path.basename(srv_list)}")
+        return {"ok": True, "added": len(new)}
+    if op == "remove":
+        t = os.path.normpath(str(d.get("track", "")))
+        out = []
+        removed = 0
+        for l in lines:
+            if same(l, t):
+                removed += 1
+                if out and out[-1].startswith("#EXT") and not out[-1].startswith("#EXTM3U"): out.pop()
+                continue
+            out.append(l)
+        with open(fp, "w", encoding="utf-8") as f: f.write("\n".join(out) + "\n")
+        try: api("PUT", "/api/update")
+        except Exception: pass
+        return {"ok": True, "removed": removed}
+    raise ValueError("operación desconocida")
+
 # ───────── alarmas ─────────
 
 def local_now():
@@ -222,6 +290,8 @@ class H(BaseHTTPRequestHandler):
         except Exception as e: self._send(400, {"error": str(e)})
     def do_POST(self):
         try:
+            if self.path.startswith("/playlist/"):
+                return self._send(200, playlist_op(self.path.split("?")[0].rsplit("/", 1)[-1], self._body()))
             if self.path.startswith("/keep"):
                 d = self._body()
                 with lock:
