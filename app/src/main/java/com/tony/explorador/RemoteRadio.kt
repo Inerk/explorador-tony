@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -145,6 +147,8 @@ object RadioApi {
 object RadioStore {
     val favorites = mutableStateListOf<RadioStation>()
     val recent = mutableStateListOf<RadioStation>()
+    /** Cuántas veces has puesto cada estación (para «Más escuchadas»). */
+    val top = mutableStateListOf<Pair<RadioStation, Int>>()
     private var prefs: android.content.SharedPreferences? = null
 
     fun init(c: android.content.Context) {
@@ -152,6 +156,10 @@ object RadioStore {
         val p = c.applicationContext.getSharedPreferences("radio", android.content.Context.MODE_PRIVATE); prefs = p
         favorites.addAll(parse(p.getString("favoritas", "[]")!!))
         recent.addAll(parse(p.getString("recientes", "[]")!!))
+        runCatching {
+            val a = JSONArray(p.getString("conteos", "[]")!!)
+            top.addAll((0 until a.length()).map { a.getJSONObject(it) }.map { RadioStation.from(it.getJSONObject("s")) to it.optInt("n") })
+        }
     }
     private fun parse(s: String): List<RadioStation> = runCatching {
         val a = JSONArray(s); (0 until a.length()).map { RadioStation.from(a.getJSONObject(it)) }
@@ -159,7 +167,8 @@ object RadioStore {
     fun favJson(): JSONArray = JSONArray().apply { favorites.forEach { put(it.toJson()) } }
     private fun save() {
         prefs?.edit()?.putString("favoritas", favJson().toString())
-            ?.putString("recientes", JSONArray().apply { recent.forEach { put(it.toJson()) } }.toString())?.apply()
+            ?.putString("recientes", JSONArray().apply { recent.forEach { put(it.toJson()) } }.toString())
+            ?.putString("conteos", JSONArray().apply { top.forEach { (st, n) -> put(JSONObject().put("s", st.toJson()).put("n", n)) } }.toString())?.apply()
     }
     fun isFav(s: RadioStation) = favorites.any { it.url == s.url || (s.uuid.isNotBlank() && it.uuid == s.uuid) }
     fun toggleFav(s: RadioStation) {
@@ -169,10 +178,14 @@ object RadioStore {
     fun played(s: RadioStation) {
         recent.removeAll { it.url == s.url }; recent.add(0, s)
         while (recent.size > 15) recent.removeAt(recent.lastIndex)
+        val n = (top.firstOrNull { it.first.url == s.url }?.second ?: 0) + 1
+        top.removeAll { it.first.url == s.url }; top.add(s to n)
+        top.sortByDescending { it.second }
+        while (top.size > 30) top.removeAt(top.lastIndex)
         save()
     }
     /** La estación que corresponde a lo que está sonando en el NAS. */
-    fun byUrl(u: String): RadioStation? = favorites.firstOrNull { it.url == u } ?: recent.firstOrNull { it.url == u }
+    fun byUrl(u: String): RadioStation? = favorites.firstOrNull { it.url == u } ?: recent.firstOrNull { it.url == u } ?: top.firstOrNull { it.first.url == u }?.first
     /** Favoritas que llegan del NAS (de otro teléfono). */
     fun replaceFavorites(a: JSONArray?, merge: Boolean) {
         val remote = parse(a?.toString() ?: "[]")
@@ -273,6 +286,8 @@ internal fun RadioTab(nowUrl: String?, playing: Boolean, subtitle: String = "En 
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf<RadioStation?>(null) }
+    // «Mis estaciones» (favoritas, más escuchadas, recientes) o «Explorar» (buscar y géneros)
+    var mine by rememberSaveable { mutableStateOf(RadioStore.favorites.isNotEmpty() || RadioStore.top.isNotEmpty()) }
 
     LaunchedEffect(mexico, genre, query) {
         if (query.isNotBlank()) delay(450)
@@ -298,7 +313,7 @@ internal fun RadioTab(nowUrl: String?, playing: Boolean, subtitle: String = "En 
                     if (showTitle) Text("Radio", color = RadioColors.text, fontSize = 30.sp, fontWeight = FontWeight.Black)
                     Text(subtitle, color = RadioColors.sub, fontSize = 13.sp, maxLines = 1)
                 }
-                Row(Modifier.glass(RoundedCornerShape(18.dp)).padding(3.dp)) {
+                if (!mine) Row(Modifier.glass(RoundedCornerShape(18.dp)).padding(3.dp)) {
                     listOf(true to "🇲🇽 México", false to "🌎 Mundo").forEach { (mx, l) ->
                         Text(l, color = if (mexico == mx) Color.White else RadioColors.sub, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.clip(RoundedCornerShape(15.dp)).background(if (mexico == mx) RadioColors.accent.copy(alpha = 0.45f) else Color.Transparent)
@@ -306,8 +321,17 @@ internal fun RadioTab(nowUrl: String?, playing: Boolean, subtitle: String = "En 
                     }
                 }
             }
+            // Mis estaciones · Explorar
+            Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 10.dp).glass(RoundedCornerShape(20.dp)).padding(4.dp)) {
+                listOf(true to "★ Mis estaciones", false to "Explorar").forEach { (m, l) ->
+                    Text(l, color = if (mine == m) Color.White else RadioColors.sub, fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                            .background(if (mine == m) Brush.linearGradient(listOf(RadioColors.accent.copy(alpha = 0.6f), RadioColors.accent2.copy(alpha = 0.45f))) else SolidColor(Color.Transparent))
+                            .clickable { mine = m }.padding(vertical = 9.dp))
+                }
+            }
             // buscador
-            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp).glass(RoundedCornerShape(22.dp)).padding(horizontal = 14.dp, vertical = 11.dp),
+            if (!mine) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp).glass(RoundedCornerShape(22.dp)).padding(horizontal = 14.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Search, null, tint = RadioColors.sub, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(10.dp))
@@ -319,27 +343,45 @@ internal fun RadioTab(nowUrl: String?, playing: Boolean, subtitle: String = "En 
                 if (query.isNotEmpty()) Icon(Icons.Filled.Close, "Borrar", tint = RadioColors.sub, modifier = Modifier.size(22.dp).clip(CircleShape).clickable { query = "" })
             }
             // géneros
-            if (query.isBlank()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!mine && query.isBlank()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Genres.forEach { (label, tag) -> Chip(label, genre == tag) { genre = tag } }
             }
         }
-        // favoritas, en tarjetas grandes
-        if (query.isBlank() && RadioStore.favorites.isNotEmpty()) item {
-            RadioSection("Tus favoritas")
-            LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(RadioStore.favorites, key = { "f" + it.url }) { s ->
-                    StationCard(s, s.url == nowUrl, playing, onClick = { onPlay(s) }, onLong = { detail = s })
+        if (mine) {
+            val favs = RadioStore.favorites.toList()
+            val tops = RadioStore.top.toList()
+            if (favs.isEmpty() && tops.isEmpty() && RadioStore.recent.isEmpty()) item {
+                Column(Modifier.fillMaxWidth().padding(30.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Filled.Radio, null, tint = RadioColors.sub, modifier = Modifier.size(48.dp))
+                    Text("Aún no tienes estaciones", color = RadioColors.text, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 10.dp))
+                    Text("Ve a «Explorar», pon una estación y tócale el ❤ para guardarla aquí.", color = RadioColors.sub, fontSize = 13.sp, textAlign = TextAlign.Center)
                 }
             }
-        }
-        if (query.isBlank() && genre.isBlank() && RadioStore.recent.isNotEmpty()) item {
-            RadioSection("Escuchadas hace poco")
-            LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(RadioStore.recent.take(10), key = { "r" + it.url }) { s ->
-                    StationCard(s, s.url == nowUrl, playing, small = true, onClick = { onPlay(s) }, onLong = { detail = s })
+            if (favs.isNotEmpty()) {
+                item { RadioSection("Favoritas") }
+                // cuadrícula de 3 en 3
+                items(favs.chunked(3), key = { "fr" + it.first().url }) { row ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        row.forEach { s -> Box(Modifier.weight(1f)) { StationCard(s, s.url == nowUrl, playing, fill = true, onClick = { onPlay(s) }, onLong = { detail = s }) } }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
                 }
             }
-        }
+            if (tops.isNotEmpty()) {
+                item { RadioSection("Más escuchadas") }
+                itemsIndexed(tops.take(10), key = { _, p -> "t" + p.first.url }) { i, (s, n) ->
+                    StationRow(s, s.url == nowUrl, playing, rank = i + 1, extra = if (n == 1) "1 vez" else "$n veces", onClick = { onPlay(s) }, onInfo = { detail = s })
+                }
+            }
+            if (RadioStore.recent.isNotEmpty()) item {
+                RadioSection("Escuchadas hace poco")
+                LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(RadioStore.recent.take(12), key = { "r" + it.url }) { s ->
+                        StationCard(s, s.url == nowUrl, playing, small = true, onClick = { onPlay(s) }, onLong = { detail = s })
+                    }
+                }
+            }
+        } else {
         item {
             RadioSection(when {
                 query.isNotBlank() -> "Resultados"
@@ -355,6 +397,7 @@ internal fun RadioTab(nowUrl: String?, playing: Boolean, subtitle: String = "En 
         items(list, key = { "l" + it.url }) { s ->
             StationRow(s, s.url == nowUrl, playing, onClick = { onPlay(s) }, onInfo = { detail = s })
         }
+        }
         item {
             Text("Estaciones de radio-browser.info · mantén presionada una tarjeta para ver su información",
                 color = RadioColors.sub.copy(alpha = 0.6f), fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(16.dp))
@@ -369,11 +412,12 @@ private fun RadioSection(t: String) = Text(t, color = RadioColors.text, fontWeig
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun StationCard(s: RadioStation, now: Boolean, playing: Boolean, small: Boolean = false, onClick: () -> Unit, onLong: () -> Unit) {
+private fun StationCard(s: RadioStation, now: Boolean, playing: Boolean, small: Boolean = false, fill: Boolean = false, onClick: () -> Unit, onLong: () -> Unit) {
     val w = if (small) 104.dp else 132.dp
-    Column(Modifier.width(w).clip(RoundedCornerShape(18.dp)).combinedClickable(onClick = onClick, onLongClick = onLong)) {
+    val wm = if (fill) Modifier.fillMaxWidth() else Modifier.width(w)
+    Column(wm.clip(RoundedCornerShape(18.dp)).combinedClickable(onClick = onClick, onLongClick = onLong)) {
         Box {
-            StationLogo(s, Modifier.width(w).aspectRatio(1f)
+            StationLogo(s, wm.aspectRatio(1f)
                 .then(if (now) Modifier.border(2.5.dp, Brush.linearGradient(listOf(RadioColors.accent, RadioColors.accent2)), RoundedCornerShape(18.dp)) else Modifier), corner = 18)
             if (now) Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(CircleShape).background(Color(0xCC140F2B)).padding(7.dp)) {
                 if (playing) LiveBars(RadioColors.accent) else Icon(Icons.Filled.Pause, null, tint = RadioColors.accent, modifier = Modifier.size(16.dp))
@@ -387,10 +431,12 @@ private fun StationCard(s: RadioStation, now: Boolean, playing: Boolean, small: 
 }
 
 @Composable
-private fun StationRow(s: RadioStation, now: Boolean, playing: Boolean, onClick: () -> Unit, onInfo: () -> Unit) {
+private fun StationRow(s: RadioStation, now: Boolean, playing: Boolean, rank: Int = 0, extra: String = "", onClick: () -> Unit, onInfo: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp))
         .then(if (now) Modifier.glass(RoundedCornerShape(18.dp), strong = true) else Modifier)
         .clickable(onClick = onClick).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (rank > 0) Text("$rank", color = if (rank <= 3) RadioColors.accent else RadioColors.sub, fontWeight = FontWeight.Black, fontSize = 18.sp,
+            textAlign = TextAlign.Center, modifier = Modifier.width(28.dp))
         StationLogo(s, Modifier.size(58.dp), corner = 14)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -400,7 +446,8 @@ private fun StationRow(s: RadioStation, now: Boolean, playing: Boolean, onClick:
             }
             Text(listOf(s.flag + " " + s.place, s.genres.joinToString(" · ")).map { it.trim() }.filter { it.isNotBlank() }.joinToString("  ·  "),
                 color = RadioColors.sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (s.quality.isNotBlank()) Text(s.quality, color = RadioColors.sub.copy(alpha = 0.7f), fontSize = 11.sp)
+            if (extra.isNotBlank()) Text("▶ $extra", color = RadioColors.accent.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            else if (s.quality.isNotBlank()) Text(s.quality, color = RadioColors.sub.copy(alpha = 0.7f), fontSize = 11.sp)
         }
         val fav = RadioStore.isFav(s)
         Icon(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, "Favorita", tint = if (fav) Color(0xFFFF5A8A) else RadioColors.sub,

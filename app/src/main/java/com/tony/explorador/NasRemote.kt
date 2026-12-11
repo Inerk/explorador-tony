@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Add
@@ -832,13 +833,15 @@ private class LibNav {
     var openArtist by mutableStateOf<RArtist?>(null)
     var openPlaylist by mutableStateOf<RPlaylist?>(null)
     var openYear by mutableStateOf<Int?>(null)
-    val canBack get() = openAlbum != null || openArtist != null || openPlaylist != null || openYear != null || query.isNotBlank() || page != null
+    var folder by mutableStateOf<String?>(null)      // carpeta abierta en «Carpetas» (null = la raíz de Music)
+    val canBack get() = openAlbum != null || openArtist != null || openPlaylist != null || openYear != null || folder != null || query.isNotBlank() || page != null
     fun back() {
         when {
             openAlbum != null -> openAlbum = null
             openPlaylist != null -> openPlaylist = null
             openYear != null -> openYear = null
             openArtist != null -> openArtist = null
+            folder != null -> folder = folder!!.substringBeforeLast('/').takeIf { it.length > FOLDER_ROOT.length }
             query.isNotBlank() -> query = ""
             else -> page = null
         }
@@ -852,13 +855,18 @@ private val SHELVES = listOf(
     Shelf("artists", "Artistas", Icons.Filled.Person, Color(0xFFB98CFF)),
     Shelf("albums", "Álbumes", Icons.Filled.Album, Color(0xFF7FB2FF)),
     Shelf("songs", "Canciones", Icons.Filled.MusicNote, Color(0xFF6EE7B7)),
+    Shelf("folders", "Carpetas", Icons.Filled.Folder, Color(0xFFFFB86B)),
     Shelf("recent", "Últimas agregadas", Icons.Filled.NewReleases, Color(0xFFFFC94D)),
     Shelf("top", "Más escuchadas", Icons.Filled.TrendingUp, Color(0xFFFF9A6B)),
     Shelf("years", "Por año", Icons.Filled.CalendarMonth, Color(0xFF8FD3FF)),
     Shelf("favs", "Favoritos", Icons.Filled.Favorite, Color(0xFFFF5A8A)),
 )
 
-private const val MUSIC = "media_kind is music"
+// solo archivos: las estaciones de radio (.m3u con enlaces) no cuentan como canciones
+private const val MUSIC = "media_kind is music and data_kind is file"
+private const val FOLDER_ROOT = "/srv/media/Music"
+/** Todas las canciones dentro de una carpeta (y sus subcarpetas). */
+private fun folderExpr(dir: String) = "path starts with \"" + dir.replace("\"", "\\\"") + "/\" and data_kind is file order by title"
 
 @Composable
 private fun LibraryTab(host: String, nav: LibNav, play: (String, Int, Boolean) -> Unit, playExpr: (String, Int, Boolean) -> Unit,
@@ -876,6 +884,8 @@ private fun LibraryTab(host: String, nav: LibNav, play: (String, Int, Boolean) -
     var openArtist by nav::openArtist
     var openPlaylist by nav::openPlaylist
     var openYear by nav::openYear
+    var folder by nav::folder
+    val dirs = remember { mutableStateListOf<String>() }
     var loading by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf<String?>(null) }
     var reloadTick by remember { mutableStateOf(0) }
@@ -889,13 +899,13 @@ private fun LibraryTab(host: String, nav: LibNav, play: (String, Int, Boolean) -
     fun tracksExpr(e: String, limit: Int = 500) = tracksOf(JSONObject(api(host, "GET", "/api/search?type=tracks&expression=${enc(e)}&limit=$limit")).optJSONObject("tracks")?.items() ?: JSONArray(), host)
     fun albumsExpr(e: String, limit: Int = 500) = albumsOf(JSONObject(api(host, "GET", "/api/search?type=albums&expression=${enc(e)}&limit=$limit")).optJSONObject("albums")?.items() ?: JSONArray(), host)
 
-    LaunchedEffect(page, query, openAlbum, openArtist, openPlaylist, openYear, reloadTick) {
+    LaunchedEffect(page, query, openAlbum, openArtist, openPlaylist, openYear, folder, reloadTick) {
         loading = true; msg = null
         if (query.isNotBlank()) delay(350)
         val res = withContext(Dispatchers.IO) {
             runCatching {
                 var al: List<RAlbum> = emptyList(); var ar: List<RArtist> = emptyList(); var tr: List<RTrack> = emptyList()
-                var pl: List<RPlaylist> = emptyList(); var ys: List<Pair<Int, Int>> = emptyList(); var recentTr: List<RTrack> = emptyList()
+                var pl: List<RPlaylist> = emptyList(); var ys: List<Pair<Int, Int>> = emptyList(); var recentTr: List<RTrack> = emptyList(); var ds: List<String> = emptyList()
                 val a = openAlbum; val art = openArtist; val p = openPlaylist; val y = openYear
                 when {
                     p != null -> tr = tracksOf(JSONObject(api(host, "GET", "/api/library/playlists/${p.id}/tracks")).items(), host)
@@ -916,6 +926,13 @@ private fun LibraryTab(host: String, nav: LibNav, play: (String, Int, Boolean) -
                         ar = (0 until aa.length()).map { aa.getJSONObject(it) }.map { RArtist(it.optString("id"), it.optString("name"), it.optInt("album_count")) }
                     }
                     page == "songs" -> tr = tracksExpr("$MUSIC order by title", 20000)
+                    page == "folders" -> {
+                        val r = JSONObject(api(host, "GET", "/api/library/files?directory=${enc(folder ?: FOLDER_ROOT)}"))
+                        val da = r.optJSONArray("directories") ?: JSONArray()
+                        ds = (0 until da.length()).map { da.getJSONObject(it).optString("path") }
+                            .filter { it.isNotBlank() && !it.endsWith("-imgs") }.sortedBy { norm(it.substringAfterLast('/')) }
+                        tr = tracksOf(r.optJSONObject("tracks")?.items() ?: JSONArray(), host).sortedBy { norm(it.title) }
+                    }
                     page == "lists" -> {
                         val ls = JSONObject(api(host, "GET", "/api/library/playlists")).items()
                         // las estaciones de radio ya están en la pestaña Radio: no se repiten aquí
@@ -929,7 +946,7 @@ private fun LibraryTab(host: String, nav: LibNav, play: (String, Int, Boolean) -
                         .filter { it.year > 0 }.groupingBy { it.year }.eachCount().toList().sortedByDescending { it.first }
                     page == "favs" -> tr = tracksExpr("$MUSIC and rating >= 80 order by title", 20000)
                 }
-                listOf(al, ar, tr, pl, ys, recentTr)
+                listOf(al, ar, tr, pl, ys, recentTr, ds)
             }
         }
         res.onSuccess { l ->
@@ -938,28 +955,31 @@ private fun LibraryTab(host: String, nav: LibNav, play: (String, Int, Boolean) -
                 albums.clear(); albums.addAll(l[0] as List<RAlbum>); artists.clear(); artists.addAll(l[1] as List<RArtist>)
                 tracks.clear(); tracks.addAll(l[2] as List<RTrack>); playlists.clear(); playlists.addAll(l[3] as List<RPlaylist>)
                 years.clear(); years.addAll(l[4] as List<Pair<Int, Int>>); recentShelf.clear(); recentShelf.addAll(l[5] as List<RTrack>)
+                dirs.clear(); dirs.addAll(l[6] as List<String>)
             }
-            val empty = albums.isEmpty() && artists.isEmpty() && tracks.isEmpty() && playlists.isEmpty() && years.isEmpty()
+            val empty = albums.isEmpty() && artists.isEmpty() && tracks.isEmpty() && playlists.isEmpty() && years.isEmpty() && dirs.isEmpty()
             if (empty && (page != null || query.isNotBlank())) msg = when {
                 query.isNotBlank() -> "Sin resultados."
                 page == "lists" -> "No hay listas. Las listas son archivos .m3u dentro de tu carpeta Music."
                 page == "favs" -> "Aún no tienes favoritos. Toca el ❤ en «Sonando» para agregar canciones."
                 page == "top" -> "Todavía no hay canciones escuchadas desde el NAS."
+                page == "folders" -> "Esta carpeta no tiene música."
                 else -> "No hay nada aquí todavía."
             }
         }.onFailure { msg = "No se pudo leer la biblioteca: ${it.message}" }
         loading = false
     }
 
-    val inside = openAlbum != null || openArtist != null || openPlaylist != null || openYear != null
+    val inside = openAlbum != null || openArtist != null || openPlaylist != null || openYear != null || folder != null
     fun goBack() = nav.back()
     // buscador dentro de cada sección + orden alfabético
-    var filter by remember(page, openAlbum, openArtist, openPlaylist, openYear) { mutableStateOf("") }
+    var filter by remember(page, openAlbum, openArtist, openPlaylist, openYear, folder) { mutableStateOf("") }
     val f = norm(filter.trim())
     val sortByName = !inside && page in setOf("albums", "artists", "lists")
     val fAlbums = albums.filter { f.isEmpty() || norm(it.name).contains(f) || norm(it.artist).contains(f) }.let { l -> if (sortByName) l.sortedBy { norm(it.name) } else l }
     val fArtists = artists.filter { f.isEmpty() || norm(it.name).contains(f) }.let { l -> if (sortByName) l.sortedBy { norm(it.name) } else l }
     val fTracks = tracks.filter { f.isEmpty() || norm(it.title).contains(f) || norm(it.artist).contains(f) || norm(it.album).contains(f) }
+    val fDirs = dirs.filter { f.isEmpty() || norm(it.substringAfterLast('/')).contains(f) }
     val fPlaylists = playlists.filter { f.isEmpty() || norm(it.name).contains(f) }.let { l -> if (sortByName) l.sortedBy { norm(it.name) } else l }
     val showAlpha = query.isBlank() && !inside && f.isEmpty() && page in setOf("songs", "artists", "albums", "lists", "favs")
     fun lettersOf(names: List<String>): Map<String, Int> { val m = LinkedHashMap<String, Int>(); names.forEachIndexed { i, n -> m.putIfAbsent(letterOf(n), i) }; return m }
@@ -977,14 +997,14 @@ private fun LibraryTab(host: String, nav: LibNav, play: (String, Int, Boolean) -
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.ArrowBack, "Atrás", tint = RC.text, modifier = Modifier.size(40.dp).clip(CircleShape).clickable { goBack() }.padding(8.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(openAlbum?.name ?: openPlaylist?.name ?: openYear?.toString() ?: openArtist?.name ?: SHELVES.firstOrNull { it.key == page }?.label.orEmpty(),
+                    Text(openAlbum?.name ?: openPlaylist?.name ?: openYear?.toString() ?: openArtist?.name ?: folder?.substringAfterLast('/') ?: SHELVES.firstOrNull { it.key == page }?.label.orEmpty(),
                         color = RC.text, fontWeight = FontWeight.Bold, fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     openAlbum?.let { Text(it.artist + if (it.year > 0) " · ${it.year}" else "", color = RC.sub, fontSize = 12.sp, maxLines = 1) }
                 }
                 val uri = openAlbum?.let { "library:album:${it.id}" } ?: openPlaylist?.let { "library:playlist:${it.id}" } ?: openArtist?.let { "library:artist:${it.id}" }
                 val expr = when { uri != null -> null; page == "songs" -> "$MUSIC order by title"; page == "favs" -> "$MUSIC and rating >= 80 order by title"
                     page == "top" -> "$MUSIC and play_count > 0 order by play_count desc"; page == "recent" -> "$MUSIC order by time_modified desc"
-                    openYear != null -> "$MUSIC and year = $openYear order by album"; else -> null }
+                    openYear != null -> "$MUSIC and year = $openYear order by album"; folder != null -> folderExpr(folder!!); else -> null }
                 if (openPlaylist != null) Icon(Icons.Filled.PlaylistAdd, "Agregar canciones", tint = Color.White, modifier = Modifier.padding(end = 6.dp).size(38.dp)
                     .clip(CircleShape).background(Color(0x33FFFFFF)).clickable { pickSongs = true }.padding(8.dp))
                 if (uri != null || expr != null) {
@@ -1011,7 +1031,7 @@ private fun LibraryTab(host: String, nav: LibNav, play: (String, Int, Boolean) -
             }
         }
         if ((inside || page != null) && query.isBlank() && page != "years" || openYear != null) {
-            val title = openAlbum?.name ?: openPlaylist?.name ?: openYear?.toString() ?: openArtist?.name ?: SHELVES.firstOrNull { it.key == page }?.label.orEmpty()
+            val title = openAlbum?.name ?: openPlaylist?.name ?: openYear?.toString() ?: openArtist?.name ?: folder?.substringAfterLast('/') ?: SHELVES.firstOrNull { it.key == page }?.label.orEmpty()
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).glass(RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Search, null, tint = RC.sub, modifier = Modifier.size(18.dp))
@@ -1105,6 +1125,21 @@ private fun LibraryTab(host: String, nav: LibNav, play: (String, Int, Boolean) -
 
         Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().padding(start = 10.dp, end = if (showAlpha) 22.dp else 10.dp), state = listState) {
+            // carpetas: tócala para entrar, ▶ para tocar todo lo que tiene (con sus subcarpetas)
+            if (page == "folders" && query.isBlank()) items(fDirs, key = { "dir" + it }) { d ->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { folder = d }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x33FFB86B)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Folder, null, tint = Color(0xFFFFB86B)) }
+                    Spacer(Modifier.width(12.dp))
+                    Text(d.substringAfterLast('/'), color = RC.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Icon(Icons.Filled.Shuffle, "Aleatorio", tint = RC.sub, modifier = Modifier.size(38.dp).clip(CircleShape)
+                        .clickable { playExpr(folderExpr(d), 0, true) }.padding(9.dp))
+                    Icon(Icons.Filled.PlayArrow, "Tocar carpeta", tint = Color.White, modifier = Modifier.padding(start = 4.dp).size(36.dp).clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(RC.accent, RC.accent2))).clickable { playExpr(folderExpr(d), 0, false) }.padding(6.dp))
+                }
+            }
+            if (page == "folders" && query.isBlank() && fDirs.isNotEmpty() && fTracks.isNotEmpty()) item { Section("Canciones en esta carpeta") }
             if (fArtists.isNotEmpty()) {
                 if (query.isNotBlank()) item { Section("Artistas") }
                 items(fArtists, key = { "ar" + it.id }) { ar ->
