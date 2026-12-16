@@ -374,13 +374,13 @@ async def confirmar(s, lugar, motivo, acciones):
         return {"error": "son demasiados cambios de una vez (más de 5000); divide el trabajo"}
     r = await s.pedir({"tipo": "confirmar", "lugar": lugar, "resumen": motivo, "acciones": acciones}, espera=1800)
     if not r.get("ok"):
-        return {"resultado": "cancelado: dijiste que no, así que no se cambió nada"}
+        return {"resultado": "cancelado", "nota": "Tony tocó 'No' en su celular. No se cambió nada. Dile en una frase que lo dejaste como estaba."}
     if lugar == "celular":
         res = r.get("resultado") or {}
     else:
         res = await asyncio.to_thread(ejecutar_pc, lugar, acciones)
     log("cambios", lugar, motivo, res)
-    return {"resultado": "hecho", **res}
+    return {"resultado": "hecho", "nota": "Tony aprobó y ya se hizo. Dile en una frase qué quedó hecho.", **res}
 
 
 async def h_organizar(s, lugar, ruta, criterio, solo_tipo="", **_):
