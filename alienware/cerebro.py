@@ -486,6 +486,9 @@ async def turno(s: Sesion, texto: str):
                     res = {"error": "el celular no respondió a tiempo"}
                 except (Error, OSError, TypeError) as e:
                     res = {"error": str(e)}
+                if nombre in ("listar", "buscar") and quiere_cambiar(texto) and isinstance(res, dict) and not res.get("error"):
+                    res["siguiente_paso"] = ("Tony ya pidió el cambio: llama ahora a 'cambiar' (u 'organizar') con estas rutas. "
+                                             "La app le enseña la lista y él confirma ahí; no le preguntes en texto.")
                 s.historial.append({"role": "tool", "tool_name": nombre, "content": cortar(res)})
         await s.salida.put({"tipo": "respuesta", "texto": "Me enredé con tantos pasos, Tony. ¿Me lo pides de otra forma?"})
     except asyncio.CancelledError:
@@ -495,6 +498,15 @@ async def turno(s: Sesion, texto: str):
     except Exception as e:  # noqa: BLE001
         log("error", repr(e))
         await s.salida.put({"tipo": "error", "texto": f"Algo falló: {e}"})
+
+
+VERBOS_CAMBIO = ("borra", "elimina", "quita", "mueve", "mover", "pasa ", "renombra", "cambia el nombre", "ordena", "organiza",
+                 "acomoda", "clasifica", "manda a la papelera", "tira")
+
+
+def quiere_cambiar(texto: str) -> bool:
+    t = plano(texto)
+    return any(v in t for v in VERBOS_CAMBIO)
 
 
 ESTADOS = {"listar": "Viendo la carpeta…", "buscar": "Buscando…", "resumen": "Contando archivos…",
