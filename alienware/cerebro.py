@@ -460,10 +460,20 @@ async def turno(s: Sesion, texto: str):
     s.historial = s.historial[-24:]
     while s.historial and s.historial[0]["role"] != "user":
         s.historial.pop(0)
+    usadas: set[str] = set()
+    empujado = False
     try:
         for _ in range(10):
             msg = await llamar_modelo([{"role": "system", "content": sistema()}] + s.historial)
             llamadas = msg.get("tool_calls") or []
+            if (not llamadas and not empujado and quiere_cambiar(texto) and usadas & {"listar", "buscar"}
+                    and not usadas & {"cambiar", "organizar"}):
+                # el modelo chico a veces pregunta en texto en vez de usar la herramienta: un empujón
+                empujado = True
+                msg = await llamar_modelo([{"role": "system", "content": sistema()}] + s.historial + [{"role": "system", "content":
+                    "Tony ya te pidió ese cambio. No preguntes en texto: llama ahora a 'cambiar' u 'organizar' con las rutas que encontraste. "
+                    "Si no encontraste nada que coincida, dilo en una frase."}])
+                llamadas = msg.get("tool_calls") or []
             s.historial.append({"role": "assistant", "content": msg.get("content", ""), **({"tool_calls": llamadas} if llamadas else {})})
             if not llamadas:
                 await s.salida.put({"tipo": "respuesta", "texto": (msg.get("content") or "").strip() or "Listo."})
@@ -477,6 +487,7 @@ async def turno(s: Sesion, texto: str):
                     except json.JSONDecodeError:
                         args = {}
                 log(s.id, "herramienta", nombre, cortar(args, 300))
+                usadas.add(nombre)
                 await s.salida.put({"tipo": "estado", "texto": ESTADOS.get(nombre, "Trabajando…")})
                 try:
                     if nombre not in MANEJADORES:
