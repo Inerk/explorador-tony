@@ -108,6 +108,7 @@ fun nebulaIconFor(app: DeskApp): Int = when (app.id) {
     "remote" -> R.drawable.pv_control
     "tienda" -> R.drawable.pv_tienda_nebula
     "casa" -> R.drawable.pv_inicio
+    "asistente" -> R.drawable.pv_asistente
     "docs" -> R.drawable.pv_carpeta_enlace
     else -> when (app.kind) {
         XpIconKind.FOLDER -> if (Regex("(?i)m[uú]sic").containsMatchIn(app.label)) R.drawable.pv_musica_carpeta else R.drawable.pv_carpeta_enlace
