@@ -75,7 +75,7 @@ object AsistenteUi { var open by mutableStateOf(false) }
 /** Conexión con el Cerebro de Tony que corre en la Alienware (por Tailscale). */
 object Cerebro {
     private fun prefs(c: Context) = c.getSharedPreferences("cerebro", Context.MODE_PRIVATE)
-    fun url(c: Context) = prefs(c).getString("url", "https://tony-aly.tailc36e88.ts.net:8765")!!
+    fun url(c: Context) = prefs(c).getString("url", "http://100.120.21.1:8765")!!
     fun clave(c: Context) = prefs(c).getString("clave", "").orEmpty()
     fun save(c: Context, url: String, clave: String) {
         prefs(c).edit().putString("url", url.trim().trimEnd('/')).putString("clave", clave.trim()).apply()

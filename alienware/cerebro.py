@@ -501,7 +501,19 @@ ESTADOS = {"listar": "Viendo la carpeta…", "buscar": "Buscando…", "resumen":
 
 # ───────────────────────── HTTP ─────────────────────────
 
+def de_confianza(ip: str) -> bool:
+    """Solo la misma laptop o equipos de Tailscale (100.64.0.0/10)."""
+    import ipaddress
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return a.is_loopback or a in ipaddress.ip_network("100.64.0.0/10") or a in ipaddress.ip_network("fd7a:115c:a1e0::/48")
+
+
 def autorizado(req: Request) -> bool:
+    if not de_confianza(req.client.host if req.client else ""):
+        return False
     return not CLAVE or req.headers.get("x-clave") == CLAVE
 
 
