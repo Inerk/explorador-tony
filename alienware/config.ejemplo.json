@@ -1,0 +1,10 @@
+{
+  "modelo": "qwen3.5:9b",
+  "ollama": "http://127.0.0.1:11434",
+  "clave": "pon-aqui-una-clave",
+  "host": "127.0.0.1",
+  "puerto": 8765,
+  "contexto": 16384,
+  "pc": { "Descargas": "C:\\Users\\TU_USUARIO\\Downloads" },
+  "nas": {}
+}
