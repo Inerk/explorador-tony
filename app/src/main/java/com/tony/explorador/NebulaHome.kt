@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Schedule
@@ -312,6 +313,7 @@ fun NebulaHome(
                     "${formatSize(r.file.freeSpace)} libres de ${formatSize(r.file.totalSpace)}", pv,
                     if (sd) listOf(Color(0xFF6A5CFF), Color(0xFF2E3BFF)) else listOf(Color(0xFF3FA9FF), Color(0xFF1E5BFF))) { onOpenDir(r.file) }
             }
+            LocationRow(Icons.Filled.AutoAwesome, "Asistente", "Tu IA en la Alienware: busca y ordena archivos", pv, listOf(Color(0xFFB98CFF), Color(0xFFFF7AC6))) { AsistenteUi.open = true }
             LocationRow(Icons.Filled.Home, "Casa", "Focos, aires, teles y aspiradora", pv, listOf(Color(0xFF5CD6A0), Color(0xFF1FA870))) { HomeUi.open = true }
             LocationRow(Icons.Filled.Storefront, "Tienda Nebula", "Nebula Música y Control Nebula", pv, listOf(Color(0xFFC77BFF), Color(0xFF7A3CFF))) { StoreUi.open = true }
             Spacer(Modifier.height(140.dp))

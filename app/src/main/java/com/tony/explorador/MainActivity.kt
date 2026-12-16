@@ -573,6 +573,12 @@ fun AppRoot() {
             exit = androidx.compose.animation.slideOutVertically { it } + androidx.compose.animation.fadeOut()) {
             HomeControlScreen(onClose = { HomeUi.open = false })
         }
+        // Asistente: la mini IA que piensa en la Alienware
+        androidx.compose.animation.AnimatedVisibility(AsistenteUi.open,
+            enter = androidx.compose.animation.slideInVertically { it } + androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.slideOutVertically { it } + androidx.compose.animation.fadeOut()) {
+            AsistenteScreen(onClose = { AsistenteUi.open = false })
+        }
         androidx.compose.animation.AnimatedVisibility(StoreUi.open && !IS_MUSIC_APP,
             enter = androidx.compose.animation.slideInVertically { it } + androidx.compose.animation.fadeIn(),
             exit = androidx.compose.animation.slideOutVertically { it } + androidx.compose.animation.fadeOut()) {
