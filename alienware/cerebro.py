@@ -27,7 +27,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 AQUI = Path(__file__).resolve().parent
-CONFIG = json.loads((AQUI / "config.json").read_text(encoding="utf-8"))
+CONFIG = json.loads((AQUI / "config.json").read_text(encoding="utf-8-sig"))
 MODELO = CONFIG.get("modelo", "qwen3.5:9b")
 OLLAMA = CONFIG.get("ollama", "http://127.0.0.1:11434")
 CLAVE = CONFIG.get("clave", "")
@@ -638,6 +638,9 @@ app = Starlette(routes=[
 ], lifespan=vida)
 
 if __name__ == "__main__":
+    if sys.stdout is None or "--log" in sys.argv:
+        # con pythonw (arranque automático) no hay consola: todo va a cerebro.log
+        sys.stdout = sys.stderr = open(AQUI / "cerebro.log", "a", encoding="utf-8", buffering=1)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     log("Cerebro de Tony con", MODELO, "·", raices_txt())
