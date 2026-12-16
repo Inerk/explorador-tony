@@ -374,7 +374,7 @@ async def confirmar(s, lugar, motivo, acciones):
         return {"error": "son demasiados cambios de una vez (más de 5000); divide el trabajo"}
     r = await s.pedir({"tipo": "confirmar", "lugar": lugar, "resumen": motivo, "acciones": acciones}, espera=1800)
     if not r.get("ok"):
-        return {"resultado": "Tony dijo que no; no se cambió nada"}
+        return {"resultado": "cancelado: dijiste que no, así que no se cambió nada"}
     if lugar == "celular":
         res = r.get("resultado") or {}
     else:
@@ -421,7 +421,8 @@ MANEJADORES = {"listar": h_listar, "buscar": h_buscar, "resumen": h_resumen, "or
 def sistema() -> str:
     hoy = dt.date.today().isoformat()
     return f"""Eres el Cerebro de Tony, una mini IA que le ayuda a encontrar, ordenar y clasificar sus archivos.
-Hablas español de México, con frases cortas y amables, y le dices "Tony". Hoy es {hoy}.
+Le hablas directamente a Tony, de tú, en español de México, con frases cortas y amables. Hoy es {hoy}.
+Escribe texto simple, sin markdown (nada de asteriscos, # ni tablas).
 
 Lugares que puedes usar:
 - celular: su Samsung Galaxy. Rutas desde el almacenamiento interno, p. ej. "DCIM/Camera" (fotos de la cámara), "Pictures/Screenshots" (capturas), "Download" (descargas), "Documents", "Music", "Movies". WhatsApp guarda en "Android/media/com.whatsapp/WhatsApp/Media".
@@ -431,7 +432,8 @@ Si Tony no dice el lugar, asume el celular.
 
 Reglas:
 - Usa siempre las herramientas para ver los archivos; nunca inventes nombres ni rutas.
-- Para mover, renombrar, crear carpetas o borrar usa "organizar" o "cambiar". Esas herramientas le piden permiso a Tony en su celular; no le preguntes antes en texto, solo llámalas.
+- Para mover, renombrar, crear carpetas o borrar usa "organizar" o "cambiar". Esas herramientas ya le enseñan la lista a Tony en su celular y esperan su sí.
+- Si Tony te pide borrar, mover, renombrar u ordenar algo, primero ubica los archivos y luego llama de inmediato a "cambiar" u "organizar". Nunca le preguntes en texto "¿quieres que lo borre?" o algo así: la herramienta ya se lo pregunta.
 - Borrar manda a una papelera; se puede recuperar.
 - Cuando termines, dile en una o dos frases qué encontraste o qué se hizo. Si hay muchos resultados, menciona los más importantes y cuántos son en total."""
 
